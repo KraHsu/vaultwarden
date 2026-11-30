@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 
 if not os.path.ismount('/mnt/storage'):
     raise SystemExit('Data disk is not mounted; refusing offsite sync')
@@ -34,19 +35,27 @@ if proxy:
 def rclone(*args: str, capture: bool = False) -> str:
     cmd = [
         'rclone', *args,
+        '--tpslimit', '1',
+        '--tpslimit-burst', '1',
         '--contimeout', '30s',
         '--timeout', '300s',
-        '--retries', '3',
-        '--low-level-retries', '5',
+        '--retries', '6',
+        '--retries-sleep', '15s',
+        '--low-level-retries', '10',
     ]
-    result = subprocess.run(
-        cmd,
-        env=env,
-        check=True,
-        text=True,
-        stdout=subprocess.PIPE if capture else None,
-    )
-    return result.stdout if capture else ''
+    for attempt in range(3):
+        result = subprocess.run(
+            cmd,
+            env=env,
+            text=True,
+            stdout=subprocess.PIPE if capture else None,
+        )
+        if result.returncode == 0:
+            return result.stdout if capture else ''
+        if attempt == 2:
+            raise subprocess.CalledProcessError(result.returncode, cmd)
+        time.sleep(65)
+    return ''
 
 
 def parse_iso(value: str) -> datetime.datetime:
@@ -74,8 +83,8 @@ for name, local_dir, pattern in targets:
     rclone(
         'copy', str(local_dir), remote_dir,
         '--include', pattern,
-        '--transfers', '2',
-        '--checkers', '4',
+        '--transfers', '1',
+        '--checkers', '1',
     )
     listing = json.loads(rclone('lsjson', remote_dir, '--files-only', '--include', pattern, capture=True))
     listing.sort(key=lambda item: (item.get('ModTime', ''), item.get('Name', '')), reverse=True)
