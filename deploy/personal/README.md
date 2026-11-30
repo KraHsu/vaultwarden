@@ -46,8 +46,41 @@ sudo python3 /mnt/storage/vaultwarden/backup.py
 Daily backups run at approximately 04:20 Asia/Shanghai and retain the latest 30
 archives. The backup uses SQLite's online backup API, checks DB integrity, and
 includes attachments, account RSA key, configuration and frontend files. This is
-a same-disk recovery copy, not protection against disk loss. Copy the private
-archive off this server if an independent disaster-recovery copy is needed.
+a same-disk recovery copy, not protection against disk loss.
+
+## Offsite Google Drive backup
+
+Because `rain` cannot reach Google APIs directly and must not enable a global
+Tailscale exit node (which would alter public server routing), offsite sync uses
+a per-process SOCKS5 proxy over Tailscale:
+
+1. On the overseas Tailscale peer (`lisa`, `100.97.118.18`), install `microsocks`
+   and enable `microsocks-tailscale.service`, binding strictly to
+   `100.97.118.18:1080` (`tailscale0` only, never `0.0.0.0`).
+2. On `rain`, install `rclone` and authorize a `drive.file`-scoped OAuth configuration
+   at `/mnt/storage/vaultwarden/gdrive/rclone.conf` (`root:root`, `0600`) from a
+   workstation with a browser over an SSH local forward:
+
+   ```sh
+   ssh -t -L 53682:127.0.0.1:53682 -o HostKeyAlias=110.42.53.232 -p 22222 charles@100.124.114.9 \
+     sudo bash /mnt/storage/vaultwarden/gdrive_auth.sh
+   ```
+
+3. `gdrive_auth.sh` enables `vaultwarden-gdrive.timer` and runs the initial upload.
+   The timer triggers at `05:00` and `13:00` Asia/Shanghai (shortly after
+   `vaultwarden-backup.timer` at `04:20` CST and `iam-backup.timer` at `04:20` UTC
+   / `12:20` CST).
+
+`gdrive_sync.py` uses `rclone copy` (never `sync`) to upload
+`vaultwarden-*.tar.gz` and `iam-*.tar.gz` to `gdrive:Backups/rain/vaultwarden`
+and `gdrive:Backups/rain/iam`. It prunes remote archives older than 180 days
+while unconditionally retaining at least the 30 newest archives per service.
+
+```sh
+sudo systemctl status vaultwarden-gdrive.service --no-pager
+sudo systemctl list-timers vaultwarden-gdrive.timer --no-pager
+sudo systemctl start vaultwarden-gdrive.service
+```
 
 ## Restore
 

@@ -1,4 +1,8 @@
 vaultwarden.env
+gdrive/
+gdrive.env
+rclone.conf
+__pycache__/
 data/
 web/
 backups/

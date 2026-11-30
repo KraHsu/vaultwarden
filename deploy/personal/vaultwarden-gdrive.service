@@ -1,0 +1,17 @@
+[Unit]
+Description=Sync personal Vaultwarden and IAM backups to Google Drive
+After=network-online.target tailscaled.service
+Wants=network-online.target tailscaled.service
+RequiresMountsFor=/mnt/storage/vaultwarden
+
+[Service]
+Type=oneshot
+UMask=0077
+EnvironmentFile=-/mnt/storage/vaultwarden/gdrive/gdrive.env
+ExecStart=/usr/bin/python3 /mnt/storage/vaultwarden/gdrive_sync.py
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/mnt/storage/vaultwarden/gdrive
+TimeoutStartSec=900

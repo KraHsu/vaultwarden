@@ -1,0 +1,18 @@
+[Unit]
+Description=Tailscale-only SOCKS5 relay for offsite backups
+After=network-online.target tailscaled.service
+Wants=network-online.target tailscaled.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+ExecStart=/usr/bin/microsocks -i 100.97.118.18 -p 1080
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target
