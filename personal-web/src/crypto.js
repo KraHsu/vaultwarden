@@ -1,6 +1,7 @@
 // Encryption, key protection, KDFs and randomness use Bitwarden's pinned Rust/WASM SDK.
 // Only the legacy authentication hash uses standard WebCrypto PBKDF2, per Bitwarden's protocol.
 import {templates, marker, fieldName, filenameField, managedNames, templateData, validateSecrets} from './secrets.js';
+import {parseTotp} from './totp.js';
 const encoder = new TextEncoder();
 export const toBase64 = bytes => btoa(Array.from(bytes, n => String.fromCharCode(n)).join(''));
 export const normalizeEmail = email => email.trim().toLowerCase();
@@ -47,7 +48,7 @@ export function decryptItem(sdk, raw, userKey) {
   try {
     const fields=(raw.fields || []).map(field => ({name:dec(field.name),value:dec(field.value),type:field.type}));
     return { raw, id: raw.id, type: raw.type, name: dec(raw.name), notes: dec(raw.notes),
-      username: dec(raw.login?.username), password: dec(raw.login?.password),
+      username: dec(raw.login?.username), password: dec(raw.login?.password), totp: dec(raw.login?.totp),
       uris: (raw.login?.uris || []).map(uri => dec(uri.uri)),
       favorite: !!raw.favorite, deleted: !!raw.deletedDate,
       fields, ...templateData(raw.type,fields),
@@ -85,6 +86,9 @@ export function encryptItem(sdk, draft, original, userKey, userId) {
       if (original?.login?.password && sdk.symmetric_decrypt_string(original.login.password, key) !== draft.password)
         out.passwordHistory = [{password:original.login.password,lastUsedDate:new Date().toISOString()},...(original.passwordHistory || [])].slice(0,5);
       out.login.username = enc(draft.username); out.login.password = enc(draft.password);
+      // Omitted or unchanged values preserve even legacy/unsupported TOTP formats.
+      if(typeof draft.totp==='string' && (!original || draft.totp!== (original.login?.totp ? sdk.symmetric_decrypt_string(original.login.totp,key) : '')))
+        out.login.totp=enc(draft.totp.trim() ? parseTotp(draft.totp).value : '');
       out.login.uris = draft.uris.split('\n').map(u=>u.trim()).filter(Boolean).map((uri,index)=>({...original?.login?.uris?.[index],uri:enc(uri), match:original?.login?.uris?.[index]?.match ?? null}));
     }
     return out;

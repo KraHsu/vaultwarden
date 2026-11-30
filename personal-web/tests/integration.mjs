@@ -7,9 +7,10 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {registrationPayload,authenticationHash,defaultKdf,encryptItem,decryptItem} from '../src/crypto.js';
+import {totpAt} from '../src/totp.js';
 const origin=process.env.VAULT_TEST_ORIGIN;
 if(!origin || !/^https?:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw new Error('Use an explicit loopback TEST origin only');
-const {PureCrypto:sdk,init_sdk}=createRequire(import.meta.url)('@bitwarden/sdk-internal');init_sdk('off','off',0);
+const {PureCrypto:sdk,init_sdk,PasswordManagerClient,ManagedSettingsClient}=createRequire(import.meta.url)('@bitwarden/sdk-internal');init_sdk('off','off',0);
 const email=`integration-${randomUUID()}@example.invalid`,password=`Test only ${randomUUID()}!`;
 let token;
 async function req(path,options={}){
@@ -23,16 +24,26 @@ const auth=await req('/identity/connect/token',{method:'POST',headers:{'Content-
 token=auth.access_token;
 const key=sdk.decrypt_user_key_with_master_password(auth.Key,password,email,defaultKdf);
 const state=await req('/api/sync?excludeDomains=true');
-const draft={type:1,name:'Integration cipher',username:'alice',password:'test-only private password',uris:'https://example.invalid',notes:'机密测试笔记',favorite:false};
+const draft={type:1,name:'Integration cipher',username:'alice',password:'test-only private password',totp:'otpauth://totp/Fixture?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8',uris:'https://example.invalid',notes:'机密测试笔记',favorite:false};
 let item=await req('/api/ciphers',{method:'POST',body:JSON.stringify(encryptItem(sdk,draft,null,key,state.profile.id))});
 assert.equal(decryptItem(sdk,item,key).password,draft.password);
 assert(!JSON.stringify(item).includes(draft.password));
+assert(!JSON.stringify(item).includes('GEZDGNBVGY3TQOJQ'));
+const totpClient=new PasswordManagerClient({},null,new ManagedSettingsClient()),totpVault=totpClient.vault(),generator=totpVault.totp();
+assert.equal(totpAt(generator,decryptItem(sdk,item,key).totp,59000).code,'94287082');
 item=await req(`/api/ciphers/${item.id}`,{method:'PUT',body:JSON.stringify(encryptItem(sdk,{...draft,name:'Updated integration cipher'},item,key,state.profile.id))});
 assert.equal(decryptItem(sdk,item,key).name,'Updated integration cipher');
 await req(`/api/ciphers/${item.id}/delete`,{method:'PUT'});
 assert((await req('/api/sync')).ciphers.find(c=>c.id===item.id).deletedDate);
 await req(`/api/ciphers/${item.id}/restore`,{method:'PUT'});
 assert(!(await req('/api/sync')).ciphers.find(c=>c.id===item.id).deletedDate);
+assert.equal(decryptItem(sdk,(await req('/api/sync')).ciphers.find(c=>c.id===item.id),key).totp,draft.totp);
+let authenticator=await req('/api/ciphers',{method:'POST',body:JSON.stringify(encryptItem(sdk,{...draft,password:'',username:'',totp:'JBSWY3DPEHPK3PXP'},null,key,state.profile.id))});
+authenticator=await req(`/api/ciphers/${authenticator.id}`,{method:'PUT',body:JSON.stringify(encryptItem(sdk,{...draft,totp:''},authenticator,key,state.profile.id))});
+assert.equal(authenticator.login.totp,null);
+assert.equal(decryptItem(sdk,authenticator,key).totp,'');
+generator.free();totpVault.free();totpClient.free();
+console.log('PASS: encrypted native TOTP create, generation, sync, preserve, restore and removal');
 const renewed=await req('/identity/connect/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',refresh_token:auth.refresh_token,client_id:'web'})});assert(renewed.access_token);
 for (const kind of ['key','certificate']) {
   const secretDraft={kind,name:`Integration ${kind}`,notes:'Test-only secret memo',favorite:false,
@@ -64,6 +75,7 @@ if(process.env.BW_TEST_CLI){
   env.BW_SESSION=run(['login',email,'--passwordenv','TEST_PASSWORD','--raw']).trim();
   const fromOfficial=JSON.parse(run(['get','item',item.id]));
   assert.equal(fromOfficial.login.password,draft.password);assert.equal(fromOfficial.name,'Updated integration cipher');
+  assert.equal(fromOfficial.login.totp,draft.totp);
   console.log('PASS: official Bitwarden CLI login and decryption of Vue-created item');
   const officialItem={...fromOfficial,name:'Official CLI edit',login:{...fromOfficial.login,password:'official-cli-roundtrip'}};
   const encoded=Buffer.from(JSON.stringify(officialItem)).toString('base64');

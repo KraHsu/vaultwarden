@@ -2,7 +2,7 @@
 import {vi,describe,it,expect,beforeEach,afterEach} from 'vitest';
 import {mount,flushPromises} from '@vue/test-utils';
 vi.mock('../src/api',()=>({startSSO:vi.fn(),finishSSO:vi.fn(),unlockSSO:vi.fn(),login:vi.fn(),sync:vi.fn(),save:vi.fn(),register:vi.fn(),trash:vi.fn(),restore:vi.fn(),clearSession:vi.fn()}));
-vi.mock('../src/sdk',()=>({loadCrypto:vi.fn()}));
+vi.mock('../src/sdk',()=>({loadCrypto:vi.fn(),loadTotp:vi.fn().mockResolvedValue({generate_totp:()=>({code:'123456',period:30})})}));
 import * as api from '../src/api';
 import App from '../src/App.vue';
 let wrapper;
@@ -72,5 +72,32 @@ describe('Personal vault interactions',()=>{
     await login();await wrapper.findAll('button').find(b=>b.text().includes('新建项目')).trigger('click');await flushPromises();
     await wrapper.get('dialog select').setValue('certificate');await wrapper.get('dialog input').setValue('Missing cert');
     await wrapper.get('dialog form').trigger('submit');await flushPromises();expect(api.save).not.toHaveBeenCalled();expect(wrapper.text()).toContain('请填写证书内容');
+  });
+  it('offers standalone authenticator creation and rejects an empty or invalid seed',async()=>{
+    await login();await wrapper.findAll('.tabs button').find(b=>b.text().startsWith('验证器')).trigger('click');
+    expect(wrapper.text()).toContain('添加第一个验证器');
+    await wrapper.findAll('button').find(b=>b.text()==='＋ 添加验证器').trigger('click');await flushPromises();
+    await wrapper.get('dialog input').setValue('Microsoft');
+    expect(wrapper.find('dialog .password-input').exists()).toBe(false);
+    await wrapper.get('dialog form').trigger('submit');await flushPromises();expect(api.save).not.toHaveBeenCalled();
+    await wrapper.get('input[aria-label="TOTP 密钥"]').setValue('bad!');
+    await wrapper.get('dialog form').trigger('submit');await flushPromises();expect(api.save).not.toHaveBeenCalled();
+    const secret='JBSWY3DPEHPK3PXP';await wrapper.get('input[aria-label="TOTP 密钥"]').setValue(secret);
+    expect(wrapper.get('input[aria-label="TOTP 密钥"]').attributes('type')).toBe('password');
+    await wrapper.get('dialog form').trigger('submit');await flushPromises();
+    expect(api.save).toHaveBeenCalledWith(expect.objectContaining({name:'Microsoft',kind:'login',password:'',totp:secret}),null);
+    expect(wrapper.find('input[aria-label="TOTP 密钥"]').exists()).toBe(false);
+  });
+  it('shows only active authenticators with codes and permits clearing a saved secret',async()=>{
+    const auth={...item,id:'auth',name:'Microsoft',totp:'JBSWY3DPEHPK3PXP'};
+    api.login.mockResolvedValue({items:[item,auth,{...auth,id:'trashed',name:'Deleted OTP',deleted:true}],unreadable:0});
+    await login();await wrapper.findAll('.tabs button').find(b=>b.text().startsWith('验证器')).trigger('click');await flushPromises();
+    expect(wrapper.findAll('.authenticator-card')).toHaveLength(1);expect(wrapper.text()).toContain('123 456');
+    expect(wrapper.text()).not.toContain('Deleted OTP');expect(wrapper.html()).not.toContain(auth.totp);
+    await wrapper.get('.authenticator-account').trigger('click');await wrapper.findAll('button').find(b=>b.text()==='编辑项目').trigger('click');await flushPromises();
+    expect(wrapper.get('input[aria-label="TOTP 密钥"]').element.value).toBe(auth.totp);
+    await wrapper.findAll('button').find(b=>b.text()==='清除密钥').trigger('click');
+    await wrapper.get('dialog form').trigger('submit');await flushPromises();
+    expect(api.save).toHaveBeenCalledWith(expect.objectContaining({totp:''}),expect.any(Object));
   });
 });

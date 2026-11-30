@@ -8,6 +8,9 @@ owner's blog and timetable. All fonts and assets are served locally.
 
 - Invite-only account activation; password login; authenticator TOTP login.
 - Login entries and secure notes: create, edit, search, favorite and copy.
+- Authenticator tab with simultaneous TOTP cards, automatic refresh, countdown
+  and copy. Create standalone authenticators or add a seed to an existing login.
+  Paste a Base32 key / `otpauth://totp/` URI, or import a QR image locally.
 - Key and certificate templates: API tokens / SSH or PEM keys, optional public
   keys, certificate chains, accompanying private keys and passphrases. Sensitive
   fields start hidden. Filter entries by type, copy values or download text files.
@@ -19,7 +22,7 @@ owner's blog and timetable. All fonts and assets are served locally.
 - Memory-only session and encryption keys; reload locks the vault. Idle timeout
   is five minutes; returning after a minute in the background also locks it.
 - Light/dark themes and responsive layouts.
-- Existing item keys, custom fields, attachments, TOTP, passkeys and other opaque
+- Existing item keys, custom fields, attachments, passkeys and other opaque
   metadata are preserved on supported-item edits. Unsupported or shared items
   must be managed through an official Bitwarden client. Re-prompt-protected
   items are not exposed through this UI.
@@ -93,6 +96,43 @@ The key/certificate update passes 29 unit and Vue interaction tests. An isolated
 Vaultwarden 1.37.3 instance also passes encrypted create/edit/sync/trash/restore
 for both templates and a maximum-size payload with three 256 KiB fields. Production
 vault data is never used for these tests.
+
+## TOTP authenticator
+
+Open **验证器 → 添加验证器**, enter a name and paste the site's authenticator
+secret or import its QR image. PNG, JPEG and WebP images up to 10 MiB are decoded
+in the browser using pinned `jsqr`; images are never uploaded. The account field
+is optional, and no password is required for a standalone authenticator. To add
+TOTP to a saved password, open that login's editor. Clearing its TOTP field and
+saving removes the authenticator from the tab without deleting the login.
+
+The existing pinned Bitwarden WASM SDK generates codes locally. Base32 secrets
+default to SHA-1, 6 digits and 30 seconds. URI parameters support SHA-1/256/512,
+6/8 digits and whole-second periods from 1 to 86400; existing `steam://` secrets
+also work. Invalid parameters and HOTP / migration / push-login QR codes are
+rejected. This implements standard authenticator codes, not Microsoft push
+approval or passwordless sign-in. There is no camera capture or Microsoft
+Authenticator backup import; use a site's standard TOTP setup QR or secret.
+
+Secrets use the native encrypted `login.totp` field with the existing per-item
+key. Unchanged legacy formats remain untouched on unrelated edits. The SDK,
+QR reader and fonts are served locally; no new API, schema, account policy or
+server configuration is needed. Codes follow the device clock, and copying
+recomputes the current code to avoid copying the previous time step. Closing a
+card stops its timer; locking/reloading clears decrypted vault state as before.
+
+Verified on 2026-10-25: 76 unit / Vue tests, including all 18 RFC 6238 Appendix B
+vectors, period boundaries, invalid inputs, encrypted TOTP roundtrips, real QR
+decoding and async cleanup. An isolated Vaultwarden 1.37.3 instance passes TOTP
+create/sync/update/removal/trash/restore alongside existing vault integration
+tests. Real Chrome with the production-style CSP passes signup/login, browser
+WASM generation, QR import, copy, offline rollover, removal and reload/relogin;
+request bodies contain no plaintext seeds or master password. Desktop and
+390/320-pixel mobile layouts were checked, with desktop/mobile screenshots.
+Production user secrets were not used for testing.
+
+References: [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238),
+[Key URI format](https://github.com/google/google-authenticator/wiki/Key-Uri-Format).
 
 ## 归一统一登录
 

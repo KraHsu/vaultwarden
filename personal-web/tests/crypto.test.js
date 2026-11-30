@@ -56,6 +56,26 @@ describe('Bitwarden compatibility and integrity',()=>{
     expect(()=>decryptItem(sdk,{organizationId:'team'},new Uint8Array(64))).toThrow();
     expect(()=>decryptItem(sdk,{reprompt:1},new Uint8Array(64))).toThrow();
   });
+  it('encrypts, updates, preserves and removes the native login.totp field',()=>{
+    const key=sdk.make_user_key_aes256_cbc_hmac();
+    const draft={type:1,name:'Authenticator only',username:'',password:'',uris:'',totp:'jbsw y3dp ehpk 3pxp'};
+    let raw=encryptItem(sdk,draft,null,key,'fixture-id');
+    const itemKey=decryptWire(raw.key,key);
+    expect(decryptWire(raw.login.totp,itemKey).toString()).toBe('JBSWY3DPEHPK3PXP');
+    expect(JSON.stringify(raw)).not.toContain('JBSWY3DPEHPK3PXP');
+    let decoded=decryptItem(sdk,raw,key);expect(decoded.totp).toBe('JBSWY3DPEHPK3PXP');
+    const unchanged=encryptItem(sdk,{...draft,totp:decoded.totp,name:'Rename'},raw,key,'fixture-id');
+    expect(unchanged.login.totp).toBe(raw.login.totp);
+    const uri='otpauth://totp/Test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8&period=60';
+    raw=encryptItem(sdk,{...draft,totp:uri},raw,key,'fixture-id');
+    expect(decryptItem(sdk,raw,key).totp).toBe(uri);
+    expect(()=>encryptItem(sdk,{...draft,totp:'bad!'},raw,key,'fixture-id')).toThrow();
+    raw.login.totp=sdk.symmetric_encrypt_string('unsupported-legacy-value',itemKey);
+    const preserved=encryptItem(sdk,{...draft,totp:'unsupported-legacy-value'},raw,key,'fixture-id');
+    expect(preserved.login.totp).toBe(raw.login.totp);
+    raw=encryptItem(sdk,{...draft,totp:''},raw,key,'fixture-id');
+    expect(raw.login.totp).toBeNull();expect(decryptItem(sdk,raw,key).totp).toBe('');
+  });
   it('supports Argon2 account key protection',async()=>{
     const kdf=parseKdf({kdf:1,kdfIterations:3,kdfMemory:64,kdfParallelism:4});
     const key=sdk.make_user_key_aes256_cbc_hmac();

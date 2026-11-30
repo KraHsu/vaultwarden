@@ -63,3 +63,18 @@ same SQLite directory.
 For a frontend rollback, restore the `web/` files from a backup. For upstream
 updates, pin a new Vaultwarden version/digest and rerun both crypto and integration
 tests before replacing the running version. Back up first.
+
+## TOTP frontend release (2026-10-25)
+
+The authenticator frontend was deployed after 76 unit/Vue tests, disposable
+Vaultwarden integration tests and real Chromium desktop/mobile checks. All 144
+release files were SHA-256 verified. Existing hashed assets were retained for
+open tabs, and `index.html` was replaced atomically after copying new assets.
+The backend image, database, SSO settings and account MFA policy were unchanged.
+
+The previous frontend is saved on the server at
+`/mnt/storage/vaultwarden/backups/web-before-totp-20261025T135120Z.tar.gz`
+(root-only). For a frontend rollback, extract this archive to a separate staging
+directory, copy its assets into the existing `web/` bind-mount directory, then
+replace `web/index.html` last. Do not replace the bind-mount directory itself or
+restore the database for this frontend-only rollback.
