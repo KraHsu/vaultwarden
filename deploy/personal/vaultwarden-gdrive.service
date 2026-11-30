@@ -14,4 +14,4 @@ PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
 ReadWritePaths=/mnt/storage/vaultwarden/gdrive
-TimeoutStartSec=900
+TimeoutStartSec=3600

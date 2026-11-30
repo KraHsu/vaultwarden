@@ -27,6 +27,6 @@ chown root:root "$RCLONE_CONFIG"
 chmod 600 "$RCLONE_CONFIG"
 
 systemctl enable --now vaultwarden-gdrive.timer
-echo "Google Drive authorized. Running initial offsite backup sync..."
-systemctl start vaultwarden-gdrive.service
-systemctl status vaultwarden-gdrive.service --no-pager
+echo "Google Drive authorized. Starting initial offsite backup sync in background..."
+systemctl start --no-block vaultwarden-gdrive.service
+systemctl status vaultwarden-gdrive.service --no-pager || true
