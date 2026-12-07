@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, reactive, onMounted, onUnmounted, nextTick, toRaw } from 'vue';
+import { ref, shallowRef, computed, reactive, watch, onMounted, onUnmounted, nextTick, toRaw } from 'vue';
 import * as api from './api';
 import { loadCrypto } from './sdk';
 import { generatePassword } from './crypto';
@@ -19,9 +19,14 @@ const mode=ref('login'), twoFactor=ref(false), busy=ref(false), error=ref(''), n
 const items=ref([]), unreadable=ref(0), query=ref(''), category=ref('all'), selectedId=ref(null);
 const editPasswordVisible=ref(false);
 const showPassword=ref(false), editing=ref(false), editError=ref(''), dialog=ref(null), nameInput=ref(null);
+const confirmDiscard=shallowRef(false), initialDraft=shallowRef(''), discardNotice=ref(null);
 const blankDraft=()=>({name:'',username:'',password:'',totp:'',uris:'',notes:'',type:1,kind:'login',favorite:false,secrets:{},filenames:{}});
 const authenticatorOnly=ref(false);
 const draft=reactive(blankDraft());
+const nonEmptyMap=obj=>Object.fromEntries(Object.entries(obj || {}).filter(([,v])=>v).sort(([a],[b])=>a.localeCompare(b)));
+const draftSnapshot=()=>JSON.stringify({name:draft.name,username:draft.username,password:draft.password,totp:draft.totp,uris:draft.uris,notes:draft.notes,kind:draft.kind,favorite:draft.favorite,secrets:nonEmptyMap(draft.secrets),filenames:nonEmptyMap(draft.filenames)});
+const editorDirty=computed(()=>editing.value && draftSnapshot()!==initialDraft.value);
+watch(draftSnapshot,()=>{confirmDiscard.value=false;});
 const typeFilter=ref('all');
 const importingFiles=reactive({});
 const importing=computed(()=>Object.values(importingFiles).some(Boolean));
@@ -76,10 +81,18 @@ async function openEditor(item){
   originalTotp=item?.totp || '';
   authenticatorOnly.value=!item && category.value==='authenticator';
   Object.assign(draft,{name:item?.name||'',username:item?.username||'',password:item?.password||'',totp:originalTotp,uris:item?.uris.join('\n')||'',notes:item?.notes||'',type:item?.type||1,kind:item?kindOf(item):'login',favorite:item?.favorite||false,secrets:{...item?.secrets},filenames:{...item?.filenames}});
+  initialDraft.value=draftSnapshot();
+  confirmDiscard.value=false;
   editPasswordVisible.value=false;editError.value='';editing.value=true;await nextTick();dialog.value.showModal();nameInput.value?.focus();
 }
-function closeEditor(){if(busy.value)return;for(const key of Object.keys(importingFiles))delete importingFiles[key];dialog.value?.close();editing.value=false;original=null;originalTotp='';Object.assign(draft,blankDraft());}
-async function save(){if(importing.value)return;busy.value=true;editError.value='';try{validateSecrets(draft.kind,draft.secrets);if(draft.kind==='login' && (authenticatorOnly.value || (draft.totp.trim() && draft.totp!==originalTotp)))parseTotp(draft.totp);await api.save({...draft,secrets:{...draft.secrets},filenames:{...draft.filenames}},original);install(await api.sync());busy.value=false;closeEditor();toast('已加密保存');}catch(e){editError.value=e.message;}finally{busy.value=false;}}
+function requestClose(){
+  if(!editing.value || busy.value || importing.value)return;
+  if(editorDirty.value){confirmDiscard.value=true;nextTick(()=>discardNotice.value?.scrollIntoView?.({block:'nearest'}));return;}
+  closeEditor();
+}
+function onEditorEsc(event){if(event.isComposing)return;event.preventDefault();requestClose();}
+function closeEditor(){if(busy.value)return;for(const key of Object.keys(importingFiles))delete importingFiles[key];confirmDiscard.value=false;initialDraft.value='';dialog.value?.close();editing.value=false;original=null;originalTotp='';Object.assign(draft,blankDraft());}
+async function save(){if(importing.value)return;confirmDiscard.value=false;busy.value=true;editError.value='';try{validateSecrets(draft.kind,draft.secrets);if(draft.kind==='login' && (authenticatorOnly.value || (draft.totp.trim() && draft.totp!==originalTotp)))parseTotp(draft.totp);await api.save({...draft,secrets:{...draft.secrets},filenames:{...draft.filenames}},original);install(await api.sync());busy.value=false;closeEditor();toast('已加密保存');}catch(e){editError.value=e.message;}finally{busy.value=false;}}
 async function moveToTrash(item){busy.value=true;error.value='';try{await api.trash(item.id);install(await api.sync());selectedId.value=null;toast('已移入回收站，可以恢复');}catch(e){error.value=e.message;}finally{busy.value=false;}}
 async function restore(item){busy.value=true;error.value='';try{await api.restore(item.id);install(await api.sync());selectedId.value=null;toast('已恢复');}catch(e){error.value=e.message;}finally{busy.value=false;}}
 async function copy(value){try{await navigator.clipboard.writeText(value);toast('已复制到剪贴板');}catch{toast('浏览器未允许复制，请手动选择内容。');}}
@@ -154,8 +167,9 @@ function safeLink(url){try{const parsed=new URL(url);return ['https:','http:'].i
     </main>
     <footer><span>密匣 <span class="footer-dot">·</span> KraHsu</span><span><a href="https://github.com/KraHsu/vaultwarden" target="_blank" rel="noopener noreferrer">Vue × Vaultwarden ↗</a> <span class="footer-dot">·</span> 端到端加密</span></footer>
   </div>
-  <dialog ref="dialog" @cancel.prevent="closeEditor" @click="e=>{if(e.target===dialog)closeEditor()}">
-    <form v-if="editing" @submit.prevent="save"><div class="dialog-heading"><div><p class="eyebrow">A PLACE FOR EVERYTHING</p><h2>{{original?'编辑项目':authenticatorOnly?'添加验证器':'收好一个秘密'}}</h2></div><button type="button" class="close-button" @click="closeEditor" aria-label="关闭编辑" :disabled="busy">×</button></div>
+  <dialog ref="dialog" :closedby="editorDirty?'none':'closerequest'" @cancel.prevent="requestClose" @keydown.esc="onEditorEsc">
+    <form v-if="editing" @submit.prevent="save"><div class="dialog-heading"><div><p class="eyebrow">A PLACE FOR EVERYTHING</p><h2>{{original?'编辑项目':authenticatorOnly?'添加验证器':'收好一个秘密'}}</h2></div><button type="button" class="close-button" @click="requestClose" aria-label="关闭编辑" :disabled="busy || importing">×</button></div>
+      <div v-if="confirmDiscard" ref="discardNotice" class="discard-confirm" role="alert"><span>尚未保存更改，确定关闭？</span><div class="discard-actions"><button type="button" class="secondary" @click="confirmDiscard=false">继续编辑</button><button type="button" class="text-button danger" @click="closeEditor">放弃更改</button></div></div>
       <label v-if="!original && !authenticatorOnly">类型<select v-model="draft.kind" :disabled="busy || importing"><option v-for="(label,key) in kinds" :key="key" :value="key">{{label}}</option></select></label>
       <label>名称<input ref="nameInput" v-model="draft.name" required maxlength="500" placeholder="例如：GitHub" autocomplete="off"></label>
       <template v-if="draft.kind==='login'"><label>账号<input v-model="draft.username" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="邮箱或用户名"></label><label v-if="!authenticatorOnly">密码<div class="password-input"><input v-model="draft.password" :type="editPasswordVisible ? 'text' : 'password'" autocomplete="new-password" spellcheck="false" placeholder="输入或生成密码"><button type="button" @click="generate">生成 ↻</button></div><button type="button" class="text-button" @click="editPasswordVisible=!editPasswordVisible">{{editPasswordVisible ? '隐藏密码' : '显示密码'}}</button></label><label v-if="!authenticatorOnly">网站<textarea v-model="draft.uris" rows="2" placeholder="https://example.com&#10;多个网址，每行一个" spellcheck="false"></textarea></label></template>
